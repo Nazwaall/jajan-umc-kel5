@@ -25,14 +25,23 @@ class CartController extends Controller
             'product_id' => 'required|exists:products,id',
             'quantity' => 'nullable|integer|min:1',
             'force_replace' => 'nullable|boolean',
+        ], [
+            'product_id.required' => 'Produk wajib dipilih.',
+            'product_id.exists' => 'Produk tidak ditemukan.',
+            'quantity.integer' => 'Jumlah produk harus berupa angka.',
+            'quantity.min' => 'Jumlah produk minimal 1.',
         ]);
 
         $user = Auth::user();
         $product = Product::with('umkm')->findOrFail($request->product_id);
-        $quantity = $request->input('quantity', 1);
+        $quantity = (int) $request->input('quantity', 1);
 
-        // Check product stock and availability
-        if ($product->availability_status !== 'available' || $product->stock < $quantity) {
+        // Check product availability and stock (max quantity follows product stock)
+        if ($product->availability_status !== 'available') {
+            return back()->with('error', "Maaf, produk {$product->product_name} sedang tidak tersedia.");
+        }
+
+        if ($product->stock <= 0 || $product->stock < $quantity) {
             return back()->with('error', "Maaf, stok produk {$product->product_name} tidak mencukupi (tersedia: {$product->stock}).");
         }
 
@@ -40,7 +49,7 @@ class CartController extends Controller
 
         // Single-UMKM Rule (BR-004 & FR-023)
         if ($cart && $cart->items()->count() > 0 && $cart->umkm_id != $product->umkm_id) {
-            if ($request->input('force_replace')) {
+            if ($request->boolean('force_replace')) {
                 // User agreed to replace cart with new UMKM
                 $cart->items()->delete();
                 $cart->umkm_id = $product->umkm_id;
@@ -51,7 +60,7 @@ class CartController extends Controller
                     'message' => "Keranjang Anda saat ini berisi produk dari {$existingUmkm}. Sesuai ketentuan, satu pesanan hanya dapat memproses produk dari satu UMKM.",
                     'new_product_id' => $product->id,
                     'new_quantity' => $quantity,
-                    'new_umkm_name' => $product->umkm->business_name,
+                    'new_umkm_name' => $product->umkm ? $product->umkm->business_name : 'UMKM lain',
                 ]);
             }
         }
@@ -73,7 +82,7 @@ class CartController extends Controller
         if ($cartItem) {
             $newQuantity = $cartItem->quantity + $quantity;
             if ($product->stock < $newQuantity) {
-                return back()->with('error', "Stok tidak mencukupi untuk menambah produk lagi.");
+                return back()->with('error', "Stok {$product->product_name} tidak mencukupi (tersedia: {$product->stock}, di keranjang: {$cartItem->quantity}).");
             }
             $cartItem->quantity = $newQuantity;
             $cartItem->save();
@@ -92,17 +101,26 @@ class CartController extends Controller
     {
         $request->validate([
             'quantity' => 'required|integer|min:1',
+        ], [
+            'quantity.required' => 'Jumlah produk wajib diisi.',
+            'quantity.integer' => 'Jumlah produk harus berupa angka.',
+            'quantity.min' => 'Jumlah produk minimal 1.',
         ]);
 
         $user = Auth::user();
         $cart = Cart::where('buyer_id', $user->id)->firstOrFail();
-        $item = CartItem::where('cart_id', $cart->id)->findOrFail($id);
+        $item = CartItem::with('product')->where('cart_id', $cart->id)->findOrFail($id);
+        $quantity = (int) $request->input('quantity');
 
-        if ($item->product->stock < $request->quantity) {
+        if ($item->product->availability_status !== 'available') {
+            return back()->with('error', "Maaf, produk {$item->product->product_name} sedang tidak tersedia.");
+        }
+
+        if ($item->product->stock <= 0 || $item->product->stock < $quantity) {
             return back()->with('error', "Stok {$item->product->product_name} hanya tersisa {$item->product->stock}.");
         }
 
-        $item->quantity = $request->quantity;
+        $item->quantity = $quantity;
         $item->save();
 
         return back()->with('success', 'Jumlah produk berhasil diperbarui.');
