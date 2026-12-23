@@ -17,6 +17,7 @@
 - Then stok pulih dan refund diproses otomatis
 
 ## SB-04 Pembatalan pesanan (T-05)
-- Given pembeli sudah mengajukan pembatalan
+- Given pesanan berstatus Menunggu Konfirmasi, Dikonfirmasi, atau Sedang Diproses
+- And pembeli sudah mengajukan pembatalan
 - When penjual menyetujui pembatalan
 - Then status menjadi Dibatalkan dan refund diproses
