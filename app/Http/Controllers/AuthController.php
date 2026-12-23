@@ -157,9 +157,21 @@ class AuthController extends Controller
 
     public function handleGoogleSimulate(Request $request)
     {
+        $request->merge([
+            'email' => strtolower(trim((string) $request->input('email'))),
+            'name' => trim((string) $request->input('name')),
+        ]);
+
         $request->validate([
-            'email' => 'required|email',
-            'name' => 'required|string',
+            'email' => 'required|email|max:255',
+            'name' => 'required|string|min:2|max:255',
+        ], [
+            'email.required' => 'Email Google wajib diisi.',
+            'email.email' => 'Format email Google tidak valid.',
+            'email.max' => 'Email Google maksimal 255 karakter.',
+            'name.required' => 'Nama akun Google wajib diisi.',
+            'name.min' => 'Nama akun Google minimal 2 karakter.',
+            'name.max' => 'Nama akun Google maksimal 255 karakter.',
         ]);
 
         $email = $request->email;
@@ -168,7 +180,17 @@ class AuthController extends Controller
         // Check or create buyer
         $user = User::where('email', $email)->first();
 
-        if (!$user) {
+        if ($user) {
+            if ($user->account_status === 'suspended') {
+                return back()->withInput($request->only('email', 'name'))
+                    ->with('error', 'Akun Anda dinonaktifkan oleh administrator.');
+            }
+
+            if (!$user->isBuyer()) {
+                return back()->withInput($request->only('email', 'name'))
+                    ->with('error', 'Simulasi login Google hanya untuk akun pembeli. Silakan login menggunakan email dan kata sandi.');
+            }
+        } else {
             $user = User::create([
                 'name' => $name,
                 'email' => $email,
@@ -180,6 +202,8 @@ class AuthController extends Controller
         }
 
         Auth::login($user);
+        $request->session()->regenerate();
+
         return redirect()->route('buyer.catalog')->with('success', "Berhasil masuk dengan akun Google: {$email}");
     }
 
