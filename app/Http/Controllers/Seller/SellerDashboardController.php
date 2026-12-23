@@ -157,6 +157,7 @@ class SellerDashboardController extends Controller
                 Refund::create([
                     'payment_id' => $order->payment->id,
                     'order_id' => $order->id,
+                    'gateway_refund_id' => 'RF-' . time() . '-' . rand(100, 999),
                     'refund_amount' => $order->total_amount,
                     'refund_reason' => 'Pesanan ditolak oleh penjual: ' . $request->rejection_reason,
                     'refund_status' => 'Refund Berhasil',
@@ -414,7 +415,7 @@ class SellerDashboardController extends Controller
             'price' => 'required|numeric|min:0',
             'stock' => 'required|integer|min:0',
             'category' => 'required|string|max:100',
-            'product_photo' => 'nullable|image|max:2048',
+            'product_photo' => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
             'availability_status' => 'required|in:available,unavailable',
         ]);
 
@@ -456,7 +457,7 @@ class SellerDashboardController extends Controller
             'price' => 'required|numeric|min:0',
             'stock' => 'required|integer|min:0',
             'category' => 'required|string|max:100',
-            'product_photo' => 'nullable|image|max:2048',
+            'product_photo' => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
             'availability_status' => 'required|in:available,unavailable',
         ]);
 
