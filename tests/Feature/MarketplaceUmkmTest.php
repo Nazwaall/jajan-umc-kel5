@@ -10,6 +10,7 @@ use App\Models\Cart;
 use App\Models\Order;
 use App\Models\HandlingFeeSetting;
 use App\Models\SellerRegistration;
+use App\Models\CancellationRequest;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 
 class MarketplaceUmkmTest extends TestCase
@@ -231,5 +232,153 @@ class MarketplaceUmkmTest extends TestCase
         $this->assertNotNull($umkm);
         $this->assertEquals('Hendra Digital Printing UMC', $umkm->business_name);
         $this->assertEquals('verified', $umkm->verification_status);
+    }
+
+    /**
+     * T-04: Penjual menolak pesanan -> stok pulih dan refund otomatis
+     */
+    public function test_t04_seller_rejects_order_restores_stock_and_creates_refund()
+    {
+        $buyer = User::where('role', 'buyer')->first();
+        $seller = User::where('email', 'kantin.siti@umc.ac.id')->first();
+        $umkm = Umkm::where('seller_id', $seller->id)->first();
+        $product = Product::where('umkm_id', $umkm->id)->first();
+        $initialStock = $product->stock;
+
+        $order = Order::create([
+            'order_code' => 'UMC-T04-' . rand(1000, 9999),
+            'buyer_id' => $buyer->id,
+            'umkm_id' => $umkm->id,
+            'subtotal' => $product->price * 2,
+            'handling_fee' => 2000.00,
+            'total_amount' => ($product->price * 2) + 2000.00,
+            'order_status' => 'Menunggu Konfirmasi',
+            'payment_status' => 'Berhasil',
+            'payment_method' => 'QRIS',
+            'pickup_time' => '12:00 WIB',
+        ]);
+
+        $order->items()->create([
+            'product_id' => $product->id,
+            'product_name_snapshot' => $product->product_name,
+            'price_snapshot' => $product->price,
+            'quantity' => 2,
+            'item_subtotal' => $product->price * 2,
+        ]);
+
+        $order->payment()->create([
+            'gateway_transaction_id' => 'PG-T04-' . rand(1000, 9999),
+            'payment_method' => 'QRIS',
+            'payment_amount' => $order->total_amount,
+            'payment_status' => 'Berhasil',
+        ]);
+
+        $this->actingAs($seller);
+        $this->post('/penjual/pesanan/' . $order->id . '/tolak', [
+            'rejection_reason' => 'Bahan baku sedang habis',
+        ]);
+
+        $order->refresh();
+        $product->refresh();
+
+        $this->assertEquals('Ditolak', $order->order_status);
+        $this->assertEquals('Refund Diproses', $order->payment_status);
+        $this->assertEquals($initialStock + 2, $product->stock);
+        $this->assertNotNull($order->refund);
+    }
+
+    /**
+     * T-05: Pembatalan disetujui penjual -> status Dibatalkan dan refund diproses
+     */
+    public function test_t05_seller_approves_cancellation_and_processes_refund()
+    {
+        $buyer = User::where('role', 'buyer')->first();
+        $seller = User::where('email', 'kantin.siti@umc.ac.id')->first();
+        $umkm = Umkm::where('seller_id', $seller->id)->first();
+        $product = Product::where('umkm_id', $umkm->id)->first();
+        $initialStock = $product->stock;
+
+        $order = Order::create([
+            'order_code' => 'UMC-T05-' . rand(1000, 9999),
+            'buyer_id' => $buyer->id,
+            'umkm_id' => $umkm->id,
+            'subtotal' => $product->price,
+            'handling_fee' => 2000.00,
+            'total_amount' => $product->price + 2000.00,
+            'order_status' => 'Menunggu Persetujuan Pembatalan',
+            'payment_status' => 'Berhasil',
+            'payment_method' => 'QRIS',
+            'pickup_time' => '13:00 WIB',
+            'cancellation_status' => 'pending',
+            'cancellation_reason' => 'Salah jadwal pengambilan',
+        ]);
+
+        $order->items()->create([
+            'product_id' => $product->id,
+            'product_name_snapshot' => $product->product_name,
+            'price_snapshot' => $product->price,
+            'quantity' => 1,
+            'item_subtotal' => $product->price,
+        ]);
+
+        $order->payment()->create([
+            'gateway_transaction_id' => 'PG-T05-' . rand(1000, 9999),
+            'payment_method' => 'QRIS',
+            'payment_amount' => $order->total_amount,
+            'payment_status' => 'Berhasil',
+        ]);
+
+        CancellationRequest::create([
+            'order_id' => $order->id,
+            'requested_by' => $buyer->id,
+            'reason' => 'Salah jadwal pengambilan',
+            'cancellation_status' => 'pending',
+            'requested_at' => now(),
+        ]);
+
+        $this->actingAs($seller);
+        $this->post('/penjual/pesanan/' . $order->id . '/keputusan-pembatalan', [
+            'action' => 'approve',
+            'seller_response' => 'Baik, pembatalan disetujui.',
+        ]);
+
+        $order->refresh();
+        $product->refresh();
+
+        $this->assertEquals('Dibatalkan', $order->order_status);
+        $this->assertEquals('Refund Diproses', $order->payment_status);
+        $this->assertEquals($initialStock + 1, $product->stock);
+        $this->assertNotNull($order->refund);
+    }
+
+    /**
+     * T-07: Buyer membuka URL admin -> akses ditolak (403)
+     */
+    public function test_t07_buyer_cannot_access_admin_dashboard()
+    {
+        $buyer = User::where('role', 'buyer')->first();
+        $this->actingAs($buyer);
+
+        $response = $this->get('/admin/dashboard');
+        $response->assertStatus(403);
+    }
+
+    /**
+     * T-08: Admin mengubah biaya penanganan -> order lama tidak berubah (snapshot)
+     */
+    public function test_t08_updating_handling_fee_does_not_change_existing_orders()
+    {
+        $admin = User::where('role', 'admin')->first();
+        $order = Order::first();
+        $originalFee = $order->handling_fee;
+
+        $this->actingAs($admin);
+        $this->post('/admin/biaya-penanganan', [
+            'fee_type' => 'fixed',
+            'fee_value' => 5000,
+        ]);
+
+        $order->refresh();
+        $this->assertEquals($originalFee, $order->handling_fee);
     }
 }
