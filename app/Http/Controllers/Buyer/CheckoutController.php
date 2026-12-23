@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use App\Models\Cart;
+use App\Models\Product;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
@@ -37,10 +38,24 @@ class CheckoutController extends Controller
 
     public function process(Request $request)
     {
+        $request->merge([
+            'pickup_time' => trim((string) $request->input('pickup_time')),
+            'buyer_note' => $request->filled('buyer_note') ? trim((string) $request->input('buyer_note')) : null,
+        ]);
+
         $request->validate([
             'pickup_time' => 'required|string|max:100',
             'buyer_note' => 'nullable|string|max:500',
-            'payment_method' => 'required|string',
+            'payment_method' => 'required|string|max:50',
+        ], [
+            'pickup_time.required' => 'Waktu pengambilan pesanan wajib diisi.',
+            'pickup_time.string' => 'Format waktu pengambilan tidak valid.',
+            'pickup_time.max' => 'Waktu pengambilan maksimal 100 karakter.',
+            'buyer_note.string' => 'Catatan pembeli harus berupa teks.',
+            'buyer_note.max' => 'Catatan pembeli maksimal 500 karakter.',
+            'payment_method.required' => 'Metode pembayaran wajib dipilih.',
+            'payment_method.string' => 'Metode pembayaran tidak valid.',
+            'payment_method.max' => 'Metode pembayaran maksimal 50 karakter.',
         ]);
 
         $user = Auth::user();
@@ -50,17 +65,47 @@ class CheckoutController extends Controller
             return redirect()->route('buyer.catalog')->with('error', 'Keranjang kosong.');
         }
 
-        // Validate stock for all items
+        // Guard: ensure all items in cart belong to the same single UMKM
         foreach ($cart->items as $item) {
-            if ($item->product->stock < $item->quantity) {
-                return redirect()->route('buyer.cart')->with('error', "Maaf, stok {$item->product->product_name} tidak mencukupi (sisa: {$item->product->stock}).");
+            if (!$item->product || (int) $item->product->umkm_id !== (int) $cart->umkm_id) {
+                return redirect()->route('buyer.cart')->with('error', 'Keranjang hanya dapat berisi produk dari satu UMKM.');
             }
         }
 
-        return DB::transaction(function () use ($request, $user, $cart) {
-            $subtotal = $cart->calculateSubtotal();
+        $result = DB::transaction(function () use ($request, $user, $cart) {
+            $lockedItems = [];
+            $subtotal = 0.0;
+
+            // Lock products inside DB transaction to prevent overselling and snapshot prices accurately
+            foreach ($cart->items as $item) {
+                $product = Product::lockForUpdate()->find($item->product_id);
+
+                if (!$product || $product->availability_status !== 'available') {
+                    return [
+                        'error' => "Maaf, produk {$item->product->product_name} sedang tidak tersedia.",
+                    ];
+                }
+
+                if ($product->stock < $item->quantity) {
+                    return [
+                        'error' => "Maaf, stok {$product->product_name} tidak mencukupi (sisa: {$product->stock}).",
+                    ];
+                }
+
+                $priceSnapshot = (float) $product->price;
+                $itemSubtotal = $priceSnapshot * (int) $item->quantity;
+                $subtotal += $itemSubtotal;
+
+                $lockedItems[] = [
+                    'product' => $product,
+                    'quantity' => (int) $item->quantity,
+                    'price_snapshot' => $priceSnapshot,
+                    'item_subtotal' => $itemSubtotal,
+                ];
+            }
+
             $feeSetting = HandlingFeeSetting::getActiveFee();
-            $handlingFee = $feeSetting->calculateFee($subtotal);
+            $handlingFee = (float) $feeSetting->calculateFee($subtotal);
             $totalAmount = $subtotal + $handlingFee;
 
             $orderCode = 'UMC-' . date('Ymd') . '-' . strtoupper(substr(uniqid(), -5));
@@ -83,18 +128,19 @@ class CheckoutController extends Controller
             ]);
 
             // 2. Create Order Items with snapshot
-            foreach ($cart->items as $item) {
+            foreach ($lockedItems as $entry) {
+                $product = $entry['product'];
                 OrderItem::create([
                     'order_id' => $order->id,
-                    'product_id' => $item->product_id,
-                    'product_name_snapshot' => $item->product->product_name,
-                    'price_snapshot' => $item->product->price,
-                    'quantity' => $item->quantity,
-                    'item_subtotal' => $item->subtotal,
+                    'product_id' => $product->id,
+                    'product_name_snapshot' => $product->product_name,
+                    'price_snapshot' => $entry['price_snapshot'],
+                    'quantity' => $entry['quantity'],
+                    'item_subtotal' => $entry['item_subtotal'],
                 ]);
 
                 // Deduct stock
-                $item->product->decrement('stock', $item->quantity);
+                $product->decrement('stock', $entry['quantity']);
             }
 
             // 3. Create Payment Gateway transaction record
@@ -145,9 +191,15 @@ class CheckoutController extends Controller
             $cart->items()->delete();
             $cart->delete();
 
-            return redirect()->route('buyer.checkout.payment', $order->order_code)
-                ->with('success', 'Pesanan dibuat! Silakan selesaikan pembayaran.');
+            return ['order' => $order];
         });
+
+        if (isset($result['error'])) {
+            return redirect()->route('buyer.cart')->with('error', $result['error']);
+        }
+
+        return redirect()->route('buyer.checkout.payment', $result['order']->order_code)
+            ->with('success', 'Pesanan dibuat! Silakan selesaikan pembayaran.');
     }
 
     public function paymentScreen($order_code)
