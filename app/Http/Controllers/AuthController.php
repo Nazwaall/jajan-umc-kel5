@@ -82,7 +82,8 @@ class AuthController extends Controller
             'operating_hours' => 'required|string|max:100',
             'document_type' => 'required|string|max:100',
             'business_photo' => 'nullable|image|max:2048',
-            'document_file' => 'nullable|file|max:5120',
+            'document_file' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:2048',
+
         ]);
 
         $businessPhotoPath = null;

@@ -15,6 +15,7 @@ use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\PaymentDistribution;
 use App\Models\OrderStatusHistory;
+use App\Models\CancellationRequest;
 use App\Models\Notification;
 
 class DatabaseSeeder extends Seeder
@@ -318,7 +319,7 @@ class DatabaseSeeder extends Seeder
             'payment_id' => $payment1->id,
             'recipient_type' => 'platform',
             'recipient_id' => $admin->id,
-            'distribution_amount' => 20000.00 ? 2000.00 : 2000.00,
+            'distribution_amount' => 2000.00,
             'gateway_fee' => 0.00,
             'settlement_status' => 'Berhasil',
             'settled_at' => now()->subHours(1),
@@ -371,7 +372,7 @@ class DatabaseSeeder extends Seeder
             'note' => 'Pembeli telah mengonfirmasi bahwa produk telah diterima dengan baik',
         ]);
 
-        // 8. Sample Order 2 (Menunggu Konfirmasi Penjual)
+        // 8. Sample Order 2 (Menunggu Konfirmasi Penjual - untuk uji T-04)
         $order2 = Order::create([
             'order_code' => 'UMC-' . date('Ymd') . '-0002',
             'buyer_id' => $buyer2->id,
@@ -434,7 +435,54 @@ class DatabaseSeeder extends Seeder
             'settlement_status' => 'Menunggu Settlement',
         ]);
 
+        // 9. Sample Order 3 (Menunggu Persetujuan Pembatalan - untuk uji T-05)
+        $order3 = Order::create([
+            'order_code' => 'UMC-' . date('Ymd') . '-0003',
+            'buyer_id' => $buyer1->id,
+            'umkm_id' => $umkm1->id,
+            'subtotal' => 12000.00, // 1 Nasi Lengko (12rb)
+            'handling_fee' => 2000.00,
+            'handling_fee_type' => 'fixed',
+            'handling_fee_value' => 2000.00,
+            'total_amount' => 14000.00,
+            'order_status' => 'Menunggu Persetujuan Pembatalan',
+            'payment_status' => 'Berhasil',
+            'payment_method' => 'QRIS',
+            'pickup_time' => '13:00 WIB',
+            'buyer_note' => 'Tanpa cabai rawit.',
+            'cancellation_status' => 'pending',
+            'cancellation_reason' => 'Salah memilih jadwal pengambilan pesanan.',
+        ]);
+
+        OrderItem::create([
+            'order_id' => $order3->id,
+            'product_id' => $p1_2->id,
+            'product_name_snapshot' => $p1_2->product_name,
+            'price_snapshot' => 12000.00,
+            'quantity' => 1,
+            'item_subtotal' => 12000.00,
+        ]);
+
+        Payment::create([
+            'order_id' => $order3->id,
+            'gateway_transaction_id' => 'PG-' . time() . '-003',
+            'payment_method' => 'QRIS',
+            'payment_amount' => 14000.00,
+            'payment_status' => 'Berhasil',
+            'payment_instruction' => 'QRIS-UMC-MOCK-003',
+            'paid_at' => now()->subMinutes(10),
+        ]);
+
+        CancellationRequest::create([
+            'order_id' => $order3->id,
+            'requested_by' => $buyer1->id,
+            'reason' => 'Salah memilih jadwal pengambilan pesanan.',
+            'cancellation_status' => 'pending',
+            'requested_at' => now()->subMinutes(5),
+        ]);
+
         Notification::send($admin->id, 'Pendaftaran UMKM Baru', 'Mbak Rina Wati mendaftarkan Rina Souvenir & ATK Kampus UMC untuk verifikasi.', 'registration', $registration3->id);
         Notification::send($sellerUser2->id, 'Pesanan Baru Masuk!', 'Pesanan ' . $order2->order_code . ' menunggu konfirmasi Anda.', 'order', $order2->id);
+        Notification::send($sellerUser1->id, 'Pengajuan Pembatalan', 'Pesanan ' . $order3->order_code . ' mengajukan pembatalan.', 'cancellation', $order3->id);
     }
 }
