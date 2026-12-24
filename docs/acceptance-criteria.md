@@ -18,6 +18,16 @@
 
 ## SB-04 Pembatalan pesanan (T-05)
 - Given pesanan berstatus Menunggu Konfirmasi, Dikonfirmasi, atau Sedang Diproses
-- And pembeli sudah mengajukan pembatalan
-- When penjual menyetujui pembatalan
-- Then status menjadi Dibatalkan dan refund diproses
+- When pembeli mengajukan pembatalan
+- Then status menjadi Menunggu Persetujuan Pembatalan
+
+### Penjual menyetujui
+- Given status Menunggu Persetujuan Pembatalan
+- When penjual menyetujui
+- Then status menjadi Dibatalkan, stok pulih, dan status pembayaran menjadi Refund Diproses
+- And catatan refund dibuat dengan status Refund Berhasil
+
+### Penjual menolak
+- Given status Menunggu Persetujuan Pembatalan
+- When penjual menolak
+- Then status pesanan kembali menjadi Sedang Diproses
